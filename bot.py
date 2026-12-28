@@ -145,6 +145,7 @@ def photo_caption(state, submission_id):
             other_lines.append(stripped)
     if description == "ثبت نشده" and other_lines:
         description = " ".join(other_lines)
+    description = description[:550]
 
     return (
         f"📸 شات {position} از {total}\n"
@@ -440,7 +441,9 @@ def handle_message(message, state):
         send(chat_id,
              "به PicWar خوش آمدی! 📸\n"
              "عکست را همین‌جا ارسال کن تا برای مسابقه بررسی شود.\n"
-             "عکس‌های تأییدشده در کانال @games_shots منتشر می‌شوند و اعضا رأی می‌دهند.\n\n"
+             "عکس‌های تأییدشده در کانال @games_shots منتشر می‌شوند و اعضا رأی می‌دهند.\n"
+             "برای نمایش نام بازی و توضیحات، هنگام ارسال عکس این قالب را در کپشن بنویس:\n"
+             "نام بازی: نام بازی\nDescription: توضیحات عکس\n\n"
              "دستورها:\n/me پروفایل و آمار من\n/top جدول رتبه‌بندی\n/stats آمار مسابقه جاری\n/trend نمودار روند رأی‌ها\n/id شناسه تلگرام")
         return
     if text == "/id":
