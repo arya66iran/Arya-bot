@@ -2,15 +2,31 @@
 
 A weekly photo contest bot for the Telegram channel [@games_shots](https://t.me/games_shots).
 
-## How it works
+## Participant features
 
-1. A participant sends one photo per week to the bot.
-2. The photo waits for an administrator's approval.
-3. Approved photos are posted to the channel with a voting button.
-4. Each Telegram user has one vote per week. They may change their vote until the weekly contest ends.
-5. The bot announces the most-voted photo after the week ends.
+- Send one photo per week for administrator review.
+- Vote once per week; a vote can be moved to another photo before the contest closes.
+- Users cannot vote for their own photo.
+- `/me` — personal profile: submitted/published photos, received votes and weekly wins.
+- `/top` — leaderboard, ordered by wins, votes and published photos.
+- `/stats` — current contest statistics and votes per published photo.
 
-The bot runs on GitHub Actions scheduled polling. Updates can take up to about five minutes to be processed; this is not real-time hosting.
+## Admin features
+
+- `/admin` — inline administration panel.
+- `/pending` — review submitted photos.
+- Approve or reject submissions using the buttons under each photo.
+- Admin panel shortcuts for pending submissions, contest statistics, leaderboard and manual result announcement.
+- `/announce` — manually announce the current week's result.
+
+The bot stores participant profiles, submissions, votes and weekly winner records in `state.json`. Existing submission and vote data are retained when the new version loads the state.
+
+## Important limitations
+
+- The Telegram Bot API does not provide a reliable view-count endpoint for channel posts. PicWar displays votes and contest statistics, not fabricated view counts.
+- One vote per Telegram account is enforced. This cannot reliably prevent someone from using multiple Telegram accounts.
+- The bot runs through GitHub Actions scheduled polling. Updates can take up to about five minutes to be processed; this is not real-time hosting.
+- GitHub Actions usage is subject to the account's free-tier limits.
 
 ## Setup
 
@@ -20,16 +36,5 @@ The bot runs on GitHub Actions scheduled polling. Updates can take up to about f
 4. Send `/id` to the bot from the Telegram account that will administer the contest.
 5. Add repository secret `ADMIN_IDS` containing that numeric Telegram user ID. For multiple admins, separate IDs with commas.
 6. Open **Actions → PicWar Telegram Bot → Run workflow** to start it. Scheduled runs occur about every five minutes.
-
-## Admin commands
-
-- `/pending` — show submitted photos awaiting review.
-- Use the buttons under each pending photo to approve or reject it.
-- `/id` — show your Telegram numeric user ID.
-
-## Participant commands
-
-- `/start` or `/help` — show contest instructions.
-- Send a photo directly to the bot to enter the weekly contest.
 
 Never put the bot token in source code or commit it to the repository.
