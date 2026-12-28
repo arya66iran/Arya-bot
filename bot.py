@@ -225,7 +225,7 @@ def show_pending(chat_id, state):
 
 
 def announce_week(state, wk):
-    if state.get("last_announced_week") == wk:
+    if wk in state["weekly_results"]:
         return "نتیجه این هفته قبلاً اعلام شده است."
     candidates = [(sid, item) for sid, item in state["submissions"].items()
                   if item.get("status") == "published" and item.get("week") == wk]
@@ -382,7 +382,7 @@ def handle_callback(query, state):
             answer_callback(query_id, "این شات در دسترس نیست.", True)
             return
         wk = item.get("week") or week_key()
-        if wk != week_key():
+        if wk != week_key() or wk in state["weekly_results"]:
             answer_callback(query_id, "مهلت رأی‌گیری این شات تمام شده است.", True)
             return
         if str(item.get("user_id")) == str(user_id):
