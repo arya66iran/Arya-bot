@@ -117,24 +117,78 @@ def published_this_week(state):
             if item.get("status") == "published" and item.get("week") == wk]
 
 
+def photo_caption(state, submission_id):
+    item = state["submissions"].get(submission_id, {})
+    wk = item.get("week") or week_key()
+    entries = [(sid, data) for sid, data in state["submissions"].items()
+               if data.get("status") == "published" and data.get("week") == wk]
+    entries.sort(key=lambda pair: int(pair[0]) if str(pair[0]).isdigit() else str(pair[0]))
+    position = next((index for index, pair in enumerate(entries, 1)
+                     if pair[0] == submission_id), len(entries) or 1)
+    total = len(entries) or 1
+    counts = vote_counts(state, wk)
+    score = counts.get(submission_id, 0)
+    player = user_label(item.get("user_id"), state) if item.get("user_id") is not None else "نامشخص"
+
+    raw = (item.get("caption") or "").strip()
+    game_name = "ثبت نشده"
+    description = "ثبت نشده"
+    other_lines = []
+    for line in raw.splitlines():
+        stripped = line.strip()
+        lower = stripped.lower()
+        if lower.startswith("نام بازی:") or lower.startswith("بازی:"):
+            game_name = stripped.split(":", 1)[1].strip() or "ثبت نشده"
+        elif lower.startswith("description:") or lower.startswith("توضیحات:"):
+            description = stripped.split(":", 1)[1].strip() or "ثبت نشده"
+        elif stripped:
+            other_lines.append(stripped)
+    if description == "ثبت نشده" and other_lines:
+        description = " ".join(other_lines)
+
+    return (
+        f"📸 شات {position} از {total}\n"
+        f"👤 بازیکن: {player}\n"
+        f"🏆 امتیاز: {score}\n"
+        f"🎮 نام بازی: {game_name}\n"
+        f"📝 Description: {description}"
+    )
+
+
+def vote_keyboard(state, submission_id):
+    wk = state["submissions"].get(submission_id, {}).get("week") or week_key()
+    count = vote_counts(state, wk).get(submission_id, 0)
+    return {"inline_keyboard": [[
+        {"text": f"🗳 رأی دادن | {count}", "callback_data": f"vote:{submission_id}"}
+    ]]}
+
+
+def refresh_vote_post(state, submission_id):
+    item = state["submissions"].get(submission_id)
+    if not item or not item.get("channel_message_id"):
+        return
+    try:
+        api("editMessageCaption", {
+            "chat_id": CHANNEL,
+            "message_id": item["channel_message_id"],
+            "caption": photo_caption(state, submission_id),
+            "reply_markup": json.dumps(vote_keyboard(state, submission_id), ensure_ascii=False)
+        })
+    except Exception:
+        pass
+
+
 def publish_submission(state, submission_id):
     item = state["submissions"].get(submission_id)
     if not item or item.get("status") != "pending":
         return False
     wk = week_key()
-    caption = (
-        f"📸 شات شماره {submission_id}\n"
-        f"شرکت‌کننده: {item.get('username') or 'بدون نام کاربری'}\n\n"
-        "برای رأی دادن، دکمه زیر را بزنید. هر نفر در هر هفته فقط یک رأی دارد؛ "
-        "رأی قبلی با انتخاب عکس دیگر جابه‌جا می‌شود."
-    )
-    keyboard = {"inline_keyboard": [[
-        {"text": "🗳 رأی به این شات | 0 رأی", "callback_data": f"vote:{submission_id}"}
-    ]]}
-    message = send_photo(CHANNEL, item["file_id"], caption, keyboard)
-    item["status"] = "published"
-    item["channel_message_id"] = message["message_id"]
     item["week"] = wk
+    item["status"] = "published"
+    caption = photo_caption(state, submission_id)
+    keyboard = vote_keyboard(state, submission_id)
+    message = send_photo(CHANNEL, item["file_id"], caption, keyboard)
+    item["channel_message_id"] = message["message_id"]
     return True
 
 
@@ -537,19 +591,9 @@ def handle_callback(query, state):
         votes = state["votes"].setdefault(wk, {})
         previous = votes.get(str(user_id))
         votes[str(user_id)] = submission_id
-        counts = vote_counts(state, wk)
-        keyboard = {"inline_keyboard": [[
-            {"text": f"🗳 رأی به این شات | {counts.get(submission_id, 0)} رأی",
-             "callback_data": f"vote:{submission_id}"}
-        ]]}
-        try:
-            api("editMessageReplyMarkup", {
-                "chat_id": message.get("chat", {}).get("id"),
-                "message_id": message.get("message_id"),
-                "reply_markup": json.dumps(keyboard, ensure_ascii=False)
-            })
-        except Exception:
-            pass
+        refresh_vote_post(state, submission_id)
+        if previous and previous != submission_id:
+            refresh_vote_post(state, previous)
         if previous == submission_id:
             answer_callback(query_id, "رأی شما برای همین شات ثبت شده است.")
         elif previous:
