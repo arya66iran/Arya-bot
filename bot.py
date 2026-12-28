@@ -190,6 +190,10 @@ def publish_submission(state, submission_id):
     keyboard = vote_keyboard(state, submission_id)
     message = send_photo(CHANNEL, item["file_id"], caption, keyboard)
     item["channel_message_id"] = message["message_id"]
+    # Keep every post's "X of Y" label accurate as the weekly gallery grows.
+    for sid, published_item in state["submissions"].items():
+        if published_item.get("status") == "published" and published_item.get("week") == wk:
+            refresh_vote_post(state, sid)
     return True
 
 
