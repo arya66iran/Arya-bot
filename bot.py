@@ -118,8 +118,8 @@ def publish_submission(state, submission_id):
         return False
     wk = week_key()
     caption = (
-        f"📸 شات شماره {submission_id}\\n"
-        f"شرکت‌کننده: {item.get('username') or 'بدون نام کاربری'}\\n\\n"
+        f"📸 شات شماره {submission_id}\n"
+        f"شرکت‌کننده: {item.get('username') or 'بدون نام کاربری'}\n\n"
         "برای رأی دادن، دکمه زیر را بزنید. هر نفر در هر هفته فقط یک رأی دارد؛ "
         "رأی قبلی با انتخاب عکس دیگر جابه‌جا می‌شود."
     )
@@ -144,11 +144,11 @@ def profile_text(state, user_id):
                            if sid in state["submissions"]
                            and str(state["submissions"][sid].get("user_id")) == str(user_id))
     return (
-        "👤 پروفایل شما\\n"
-        f"نام: {user_label(user_id, state)}\\n"
-        f"عکس‌های ارسال‌شده: {len(entries)}\\n"
-        f"عکس‌های منتشرشده: {len(approved)}\\n"
-        f"رأی‌های دریافت‌شده: {total_votes}\\n"
+        "👤 پروفایل شما\n"
+        f"نام: {user_label(user_id, state)}\n"
+        f"عکس‌های ارسال‌شده: {len(entries)}\n"
+        f"عکس‌های منتشرشده: {len(approved)}\n"
+        f"رأی‌های دریافت‌شده: {total_votes}\n"
         f"قهرمانی هفتگی: {wins}"
     )
 
@@ -181,7 +181,7 @@ def leaderboard_text(state):
     lines = ["🏆 جدول رتبه‌بندی PicWar", ""]
     for index, (_, item) in enumerate(ordered[:10], 1):
         lines.append(f"{index}. {item['name']} — {item['wins']} قهرمانی | {item['votes']} رأی | {item['published']} شات")
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 
 def contest_text(state):
@@ -195,7 +195,7 @@ def contest_text(state):
             lines.append(f"شات {sid}: {counts.get(sid, 0)} رأی")
     else:
         lines.append("هنوز شاتی برای این هفته منتشر نشده است.")
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 
 def admin_panel(chat_id):
@@ -215,7 +215,7 @@ def show_pending(chat_id, state):
         send(chat_id, "عکس تأییدنشده‌ای وجود ندارد.")
         return
     for sid, item in pending[:20]:
-        caption = (f"درخواست {sid}\\nاز: {item.get('username') or item.get('user_id')}\\n"
+        caption = (f"درخواست {sid}\nاز: {item.get('username') or item.get('user_id')}\n"
                    f"{item.get('caption', '')}")[:1000]
         keyboard = {"inline_keyboard": [[
             {"text": "✅ تأیید و انتشار", "callback_data": f"approve:{sid}"},
@@ -248,7 +248,7 @@ def announce_week(state, wk):
     elif len(winners) == 1:
         sid, winner = winners[0]
         send_photo(CHANNEL, winner["file_id"],
-                   f"🏆 شات برتر هفته {wk}\\nشماره شات: {sid}\\nتعداد رأی: {highest}\\n\\nتبریک به برنده!")
+                   f"🏆 شات برتر هفته {wk}\nشماره شات: {sid}\nتعداد رأی: {highest}\n\nتبریک به برنده!")
     else:
         send(CHANNEL, f"🏆 مسابقه هفته {wk} با تساوی به پایان رسید. تعداد رأی برترین شات‌ها: {highest}")
     return f"نتیجه هفته {wk} اعلام شد."
@@ -265,10 +265,10 @@ def handle_message(message, state):
 
     if text in ("/start", "/help"):
         send(chat_id,
-             "به PicWar خوش آمدی! 📸\\n"
-             "عکست را همین‌جا ارسال کن تا برای مسابقه بررسی شود.\\n"
-             "عکس‌های تأییدشده در کانال @games_shots منتشر می‌شوند و اعضا رأی می‌دهند.\\n\\n"
-             "دستورها:\\n/me پروفایل و آمار من\\n/top جدول رتبه‌بندی\\n/stats آمار مسابقه جاری\\n/id شناسه تلگرام")
+             "به PicWar خوش آمدی! 📸\n"
+             "عکست را همین‌جا ارسال کن تا برای مسابقه بررسی شود.\n"
+             "عکس‌های تأییدشده در کانال @games_shots منتشر می‌شوند و اعضا رأی می‌دهند.\n\n"
+             "دستورها:\n/me پروفایل و آمار من\n/top جدول رتبه‌بندی\n/stats آمار مسابقه جاری\n/id شناسه تلگرام")
         return
     if text == "/id":
         send(chat_id, f"شناسه تلگرام شما: {user_id}")
@@ -436,8 +436,8 @@ def main():
             handle_message(update["message"], state)
         elif "callback_query" in update:
             handle_callback(update["callback_query"], state)
-    OFFSET_FILE.write_text(str(next_offset) + "\\n")
-    STATE_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\\n", encoding="utf-8")
+    OFFSET_FILE.write_text(str(next_offset) + "\n")
+    STATE_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":
