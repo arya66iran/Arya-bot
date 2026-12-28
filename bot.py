@@ -181,7 +181,7 @@ def refresh_vote_post(state, submission_id):
 
 def publish_submission(state, submission_id):
     item = state["submissions"].get(submission_id)
-    if not item or item.get("status") != "pending":
+    if not item or item.get("status") != "approved":
         return False
     wk = week_key()
     item["week"] = wk
@@ -369,7 +369,6 @@ def raffle_current_week(state):
     winner_id = secrets.choice(eligible)
     state["raffle_results"][wk] = winner_id
     result = f"🎁 برنده قرعه‌کشی PicWar هفته {wk}: {user_label(winner_id, state)}"
-    send(CHANNEL, result)
     return result
 
 
@@ -396,7 +395,7 @@ def show_pending(chat_id, state):
         caption = (f"درخواست {sid}\nاز: {item.get('username') or item.get('user_id')}\n"
                    f"{item.get('caption', '')}")[:1000]
         keyboard = {"inline_keyboard": [[
-            {"text": "✅ تأیید و انتشار", "callback_data": f"approve:{sid}"},
+            {"text": "✅ تأیید (بدون انتشار)", "callback_data": f"approve:{sid}"},
             {"text": "❌ رد", "callback_data": f"reject:{sid}"}
         ]]}
         send_photo(chat_id, item["file_id"], caption, keyboard)
@@ -421,15 +420,7 @@ def announce_week(state, wk):
         "votes": highest
     }
     state["last_announced_week"] = wk
-    if highest == 0:
-        send(CHANNEL, f"🏁 مسابقه هفته {wk} تمام شد؛ رأیی ثبت نشد.")
-    elif len(winners) == 1:
-        sid, winner = winners[0]
-        send_photo(CHANNEL, winner["file_id"],
-                   f"🏆 شات برتر هفته {wk}\nشماره شات: {sid}\nتعداد رأی: {highest}\n\nتبریک به برنده!")
-    else:
-        send(CHANNEL, f"🏆 مسابقه هفته {wk} با تساوی به پایان رسید. تعداد رأی برترین شات‌ها: {highest}")
-    return f"نتیجه هفته {wk} اعلام شد."
+    return f"نتیجه هفته {wk} محاسبه و در آمار داخلی ثبت شد؛ برای انتشار در کانال باید جداگانه دستور انتشار بدهی."
 
 
 def handle_message(message, state):
@@ -445,10 +436,10 @@ def handle_message(message, state):
         send(chat_id,
              "به PicWar خوش آمدی! 📸\n"
              "عکست را همین‌جا ارسال کن تا برای مسابقه بررسی شود.\n"
-             "عکس‌های تأییدشده در کانال @games_shots منتشر می‌شوند و اعضا رأی می‌دهند.\n"
+             "عکس پس از تأیید مدیر فقط با دستور دستی مدیر در کانال @games_shots منتشر می‌شود.\n"
              "برای نمایش نام بازی و توضیحات، هنگام ارسال عکس این قالب را در کپشن بنویس:\n"
              "نام بازی: نام بازی\nDescription: توضیحات عکس\n\n"
-             "دستورها:\n/me پروفایل و آمار من\n/top جدول رتبه‌بندی\n/stats آمار مسابقه جاری\n/trend نمودار روند رأی‌ها\n/id شناسه تلگرام")
+             "دستورها:\n/me پروفایل و آمار من\n/top جدول رتبه‌بندی\n/stats آمار مسابقه جاری\n/trend نمودار روند رأی‌ها\n/id شناسه تلگرام\n/publish شناسه عکس (فقط مدیر؛ انتشار دستی در کانال)")
         return
     if text == "/id":
         send(chat_id, f"شناسه تلگرام شما: {user_id}")
@@ -480,6 +471,24 @@ def handle_message(message, state):
             show_pending(chat_id, state)
         else:
             send(chat_id, "این دستور فقط برای مدیر مسابقه است.")
+        return
+    if text.startswith("/publish"):
+        if not is_admin(user_id):
+            send(chat_id, "این دستور فقط برای مدیر مسابقه است.")
+            return
+        parts = text.split(maxsplit=1)
+        if len(parts) != 2 or not parts[1].isdigit():
+            send(chat_id, "برای انتشار دستی، شناسه عکس را وارد کن؛ مثال: /publish 12")
+            return
+        submission_id = parts[1]
+        if publish_submission(state, submission_id):
+            send(chat_id, f"عکس شماره {submission_id} با دستور شما در کانال منتشر شد.")
+        else:
+            item = state["submissions"].get(submission_id)
+            if item and item.get("status") == "published":
+                send(chat_id, "این عکس قبلاً منتشر شده است.")
+            else:
+                send(chat_id, "این شناسه وجود ندارد یا عکس هنوز تأیید نشده است.")
         return
     if text == "/announce":
         if is_admin(user_id):
@@ -571,10 +580,10 @@ def handle_callback(query, state):
             answer_callback(query_id, "این درخواست قبلاً بررسی شده است.")
             return
         if action == "approve":
-            publish_submission(state, submission_id)
-            answer_callback(query_id, "عکس در کانال منتشر شد.")
+            item["status"] = "approved"
+            answer_callback(query_id, "عکس تأیید شد؛ هنوز در کانال منتشر نشده است.")
             if chat_id:
-                send(chat_id, f"درخواست {submission_id} تأیید و منتشر شد.")
+                send(chat_id, f"درخواست {submission_id} تأیید شد. برای انتشار در کانال دستور /publish {submission_id} را بفرست.")
         else:
             item["status"] = "rejected"
             answer_callback(query_id, "عکس رد شد.")
@@ -630,12 +639,6 @@ def announce_previous_week(state):
 def main():
     offset = int(OFFSET_FILE.read_text().strip()) if OFFSET_FILE.exists() else 0
     state = load_state()
-    announce_previous_week(state)
-    try:
-        send_weekly_topic_poll(state)
-    except Exception:
-        # Keep the bot running if channel poll permissions are unavailable.
-        pass
     updates = api("getUpdates", {
         "offset": offset, "timeout": 0,
         "allowed_updates": json.dumps(["message", "callback_query"])
