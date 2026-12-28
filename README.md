@@ -10,6 +10,7 @@ A weekly photo contest bot for the Telegram channel [@games_shots](https://t.me/
 - `/me` — personal profile: submitted/published photos, received votes and weekly wins.
 - `/top` — leaderboard, ordered by wins, votes and published photos.
 - `/stats` — current contest statistics and votes per published photo.
+- `/history` — archive of weekly winners.
 
 ## Admin features
 
