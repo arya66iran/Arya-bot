@@ -1,5 +1,6 @@
 import json
 import os
+import secrets
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -67,6 +68,10 @@ def load_state():
     state.setdefault("last_announced_week", "")
     state.setdefault("weekly_results", {})
     state.setdefault("users", {})
+    state.setdefault("vote_events", [])
+    state.setdefault("fraud_alerts", [])
+    state.setdefault("topic_poll_week", "")
+    state.setdefault("raffle_results", {})
     return state
 
 
@@ -214,12 +219,109 @@ def history_text(state):
     return "\n".join(lines)
 
 
+
+def trend_text(state, submission_id=None):
+    wk = week_key()
+    entries = dict(published_this_week(state))
+    if submission_id:
+        if submission_id not in entries:
+            return "این شات در مسابقه هفته جاری منتشر نشده است."
+        title = f"روند رأی شات {submission_id}"
+    else:
+        title = "روند رأی‌های مسابقه این هفته"
+    buckets = [0] * 7
+    for event in state.get("vote_events", []):
+        if event.get("week") != wk:
+            continue
+        if submission_id and event.get("submission_id") != submission_id:
+            continue
+        try:
+            day = datetime.fromisoformat(event["at"]).astimezone(timezone.utc).weekday()
+            buckets[day] += 1
+        except Exception:
+            continue
+    if not any(buckets):
+        return title + "\nهنوز داده کافی برای نمودار وجود ندارد. از این هفته رأی‌ها به‌تدریج ثبت می‌شوند."
+    labels = ["دوشنبه", "سه‌شنبه", "چهارشنبه", "پنجشنبه", "جمعه", "شنبه", "یکشنبه"]
+    maximum = max(buckets) or 1
+    lines = [title, ""]
+    for label, count in zip(labels, buckets):
+        bar = "▰" * max(1, round(count / maximum * 10)) if count else "·"
+        lines.append(f"{label}: {bar} {count}")
+    lines.append(f"مجموع رأی‌های ثبت‌شده در نمودار: {sum(buckets)}")
+    if not state.get("vote_events"):
+        lines.append("توجه: رأی‌های قدیمی‌تر از فعال‌شدن این قابلیت در نمودار نیستند.")
+    return "\n".join(lines)
+
+
+def send_weekly_topic_poll(state):
+    wk = week_key()
+    if state.get("topic_poll_week") == wk:
+        return
+    options = ["طبیعت و منظره", "گیمینگ و بازی‌ها", "پرتره و چهره", "عکاسی شبانه", "معماری و شهر", "آزاد"]
+    api("sendPoll", {
+        "chat_id": CHANNEL,
+        "question": "موضوع مسابقه بعدی PicWar چه باشد؟",
+        "options": json.dumps(options, ensure_ascii=False),
+        "is_anonymous": "true",
+        "allows_multiple_answers": "false",
+        "open_period": 86400
+    })
+    state["topic_poll_week"] = wk
+
+
+def alert_suspicious_votes(state, submission_id):
+    now = datetime.now(timezone.utc)
+    recent = 0
+    for event in state.get("vote_events", []):
+        if event.get("week") != week_key() or event.get("submission_id") != submission_id:
+            continue
+        try:
+            at = datetime.fromisoformat(event["at"])
+            if (now - at).total_seconds() <= 600:
+                recent += 1
+        except Exception:
+            continue
+    alert_key = f"{week_key()}:{submission_id}"
+    if recent >= 8 and alert_key not in state["fraud_alerts"]:
+        state["fraud_alerts"].append(alert_key)
+        warning = (
+            f"⚠️ فعالیت رأی‌گیری غیرعادی\nشات: {submission_id}\n"
+            f"{recent} رأی در حدود ۱۰ دقیقه ثبت شده است. این فقط یک هشدار آماری است و تقلب را اثبات نمی‌کند."
+        )
+        for admin_id in ADMIN_IDS:
+            try:
+                send(admin_id, warning)
+            except Exception:
+                pass
+
+
+def raffle_current_week(state):
+    wk = week_key()
+    if wk in state["raffle_results"]:
+        uid = state["raffle_results"][wk]
+        return f"قرعه‌کشی این هفته قبلاً انجام شده است. برنده: {user_label(uid, state)}"
+    eligible = sorted(set(
+        str(item.get("user_id")) for _, item in published_this_week(state)
+        if item.get("user_id") is not None
+    ))
+    if not eligible:
+        return "هنوز شرکت‌کننده واجد شرایطی برای قرعه‌کشی این هفته وجود ندارد."
+    winner_id = secrets.choice(eligible)
+    state["raffle_results"][wk] = winner_id
+    result = f"🎁 برنده قرعه‌کشی PicWar هفته {wk}: {user_label(winner_id, state)}"
+    send(CHANNEL, result)
+    return result
+
+
 def admin_panel(chat_id):
     keyboard = {"inline_keyboard": [
         [{"text": "📥 عکس‌های در انتظار", "callback_data": "admin:pending"}],
         [{"text": "📊 آمار مسابقه", "callback_data": "admin:stats"},
          {"text": "🏆 رتبه‌بندی", "callback_data": "admin:top"}],
         [{"text": "📚 آرشیو برندگان", "callback_data": "admin:history"}],
+        [{"text": "📈 روند رأی‌ها", "callback_data": "admin:trend"},
+         {"text": "🎁 قرعه‌کشی", "callback_data": "admin:raffle"}],
         [{"text": "📢 اعلام نتیجه هفته", "callback_data": "admin:announce"}]
     ]}
     send(chat_id, "🛠 پنل مدیریت PicWar", keyboard)
@@ -302,6 +404,10 @@ def handle_message(message, state):
     if text == "/history":
         send(chat_id, history_text(state))
         return
+    if text.startswith("/trend"):
+        parts = text.split(maxsplit=1)
+        send(chat_id, trend_text(state, parts[1] if len(parts) > 1 else None))
+        return
     if text == "/admin":
         if is_admin(user_id):
             admin_panel(chat_id)
@@ -317,6 +423,12 @@ def handle_message(message, state):
     if text == "/announce":
         if is_admin(user_id):
             send(chat_id, announce_week(state, week_key()))
+        else:
+            send(chat_id, "این دستور فقط برای مدیر مسابقه است.")
+        return
+    if text == "/raffle":
+        if is_admin(user_id):
+            send(chat_id, raffle_current_week(state))
         else:
             send(chat_id, "این دستور فقط برای مدیر مسابقه است.")
         return
@@ -338,7 +450,8 @@ def handle_message(message, state):
             return
         submission_id = str(max([int(x) for x in state["submissions"].keys()] + [0]) + 1)
         state["submissions"][submission_id] = {
-            "file_id": photos[-1]["file_id"], "user_id": user_id,
+            "file_id": photos[-1]["file_id"], "file_unique_id": file_unique_id,
+            "user_id": user_id,
             "username": ("@" + user.get("username")) if user.get("username") else "",
             "caption": message.get("caption", ""), "status": "pending",
             "week_submitted": current_week,
@@ -372,6 +485,10 @@ def handle_callback(query, state):
             send(chat_id, leaderboard_text(state))
         elif action == "history":
             send(chat_id, history_text(state))
+        elif action == "trend":
+            send(chat_id, trend_text(state))
+        elif action == "raffle":
+            send(chat_id, raffle_current_week(state))
         elif action == "announce":
             send(chat_id, announce_week(state, week_key()))
         return
@@ -432,6 +549,15 @@ def handle_callback(query, state):
             answer_callback(query_id, "رأی شما به شات جدید منتقل شد.")
         else:
             answer_callback(query_id, "رأی شما ثبت شد.")
+        if previous != submission_id:
+            state["vote_events"].append({
+                "week": wk,
+                "submission_id": submission_id,
+                "user_id": str(user_id),
+                "at": datetime.now(timezone.utc).isoformat()
+            })
+            state["vote_events"] = state["vote_events"][-5000:]
+            alert_suspicious_votes(state, submission_id)
 
 
 def announce_previous_week(state):
@@ -447,6 +573,11 @@ def main():
     offset = int(OFFSET_FILE.read_text().strip()) if OFFSET_FILE.exists() else 0
     state = load_state()
     announce_previous_week(state)
+    try:
+        send_weekly_topic_poll(state)
+    except Exception:
+        # Keep the bot running if channel poll permissions are unavailable.
+        pass
     updates = api("getUpdates", {
         "offset": offset, "timeout": 0,
         "allowed_updates": json.dumps(["message", "callback_query"])
