@@ -387,7 +387,7 @@ def handle_message(message, state):
              "به PicWar خوش آمدی! 📸\n"
              "عکست را همین‌جا ارسال کن تا برای مسابقه بررسی شود.\n"
              "عکس‌های تأییدشده در کانال @games_shots منتشر می‌شوند و اعضا رأی می‌دهند.\n\n"
-             "دستورها:\n/me پروفایل و آمار من\n/top جدول رتبه‌بندی\n/stats آمار مسابقه جاری\n/id شناسه تلگرام")
+             "دستورها:\n/me پروفایل و آمار من\n/top جدول رتبه‌بندی\n/stats آمار مسابقه جاری\n/trend نمودار روند رأی‌ها\n/id شناسه تلگرام")
         return
     if text == "/id":
         send(chat_id, f"شناسه تلگرام شما: {user_id}")
@@ -438,6 +438,13 @@ def handle_message(message, state):
 
     photos = message.get("photo") or []
     if photos:
+        file_unique_id = photos[-1].get("file_unique_id")
+        if file_unique_id:
+            duplicate_id = next((sid for sid, item in state["submissions"].items()
+                                 if item.get("file_unique_id") == file_unique_id), None)
+            if duplicate_id:
+                send(chat_id, f"این عکس قبلاً با شماره {duplicate_id} در ربات ثبت شده است؛ لطفاً عکس دیگری بفرست.")
+                return
         current_week = week_key()
         already = any(
             str(item.get("user_id")) == str(user_id)
