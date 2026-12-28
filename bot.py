@@ -198,11 +198,28 @@ def contest_text(state):
     return "\n".join(lines)
 
 
+def history_text(state):
+    results = state["weekly_results"]
+    if not results:
+        return "📚 هنوز نتیجه‌ای در آرشیو ثبت نشده است."
+    lines = ["📚 آرشیو برندگان PicWar", ""]
+    for wk in sorted(results.keys(), reverse=True)[:12]:
+        result = results[wk]
+        ids = result.get("winner_user_ids", [])
+        if not ids:
+            lines.append(f"{wk}: بدون برنده")
+        else:
+            names = "، ".join(user_label(uid, state) for uid in ids)
+            lines.append(f"{wk}: {names} — {result.get('votes', 0)} رأی")
+    return "\\n".join(lines)
+
+
 def admin_panel(chat_id):
     keyboard = {"inline_keyboard": [
         [{"text": "📥 عکس‌های در انتظار", "callback_data": "admin:pending"}],
         [{"text": "📊 آمار مسابقه", "callback_data": "admin:stats"},
          {"text": "🏆 رتبه‌بندی", "callback_data": "admin:top"}],
+        [{"text": "📚 آرشیو برندگان", "callback_data": "admin:history"}],
         [{"text": "📢 اعلام نتیجه هفته", "callback_data": "admin:announce"}]
     ]}
     send(chat_id, "🛠 پنل مدیریت PicWar", keyboard)
@@ -282,6 +299,9 @@ def handle_message(message, state):
     if text == "/stats":
         send(chat_id, contest_text(state))
         return
+    if text == "/history":
+        send(chat_id, history_text(state))
+        return
     if text == "/admin":
         if is_admin(user_id):
             admin_panel(chat_id)
@@ -350,6 +370,8 @@ def handle_callback(query, state):
             send(chat_id, contest_text(state))
         elif action == "top":
             send(chat_id, leaderboard_text(state))
+        elif action == "history":
+            send(chat_id, history_text(state))
         elif action == "announce":
             send(chat_id, announce_week(state, week_key()))
         return
