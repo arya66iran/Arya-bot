@@ -11,6 +11,12 @@ A weekly photo contest bot for the Telegram channel [@games_shots](https://t.me/
 - `/top` — leaderboard, ordered by wins, votes and published photos.
 - `/stats` — current contest statistics and votes per published photo.
 - `/history` — archive of weekly winners.
+- `/trend [photo_id]` — weekly vote-growth chart, optionally for one photo.
+- Exact duplicate Telegram photos are rejected using Telegram's `file_unique_id`.
+- Unusual vote bursts are flagged to administrators for review; a burst is a warning, not proof of fraud.
+- A topic poll is posted automatically once per ISO week.
+- The previous week's winner is selected and announced automatically by the scheduled run.
+- Admin `/raffle` — one random draw among users with a published photo in the current week; the draw cannot be repeated for that week.
 
 ## Admin features
 
@@ -19,6 +25,7 @@ A weekly photo contest bot for the Telegram channel [@games_shots](https://t.me/
 - Approve or reject submissions using the buttons under each photo.
 - Admin panel shortcuts for pending submissions, contest statistics, leaderboard and manual result announcement.
 - `/announce` — manually announce the current week's result.
+- Admin panel includes vote trends and the weekly participant raffle.
 
 The bot stores participant profiles, submissions, votes and weekly winner records in `state.json`. Existing submission and vote data are retained when the new version loads the state.
 
