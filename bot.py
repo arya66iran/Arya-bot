@@ -211,7 +211,7 @@ def history_text(state):
         else:
             names = "، ".join(user_label(uid, state) for uid in ids)
             lines.append(f"{wk}: {names} — {result.get('votes', 0)} رأی")
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 
 def admin_panel(chat_id):
