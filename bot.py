@@ -313,22 +313,6 @@ def trend_text(state, submission_id=None):
     return "\n".join(lines)
 
 
-def send_weekly_topic_poll(state):
-    wk = week_key()
-    if state.get("topic_poll_week") == wk:
-        return
-    options = ["طبیعت و منظره", "گیمینگ و بازی‌ها", "پرتره و چهره", "عکاسی شبانه", "معماری و شهر", "آزاد"]
-    api("sendPoll", {
-        "chat_id": CHANNEL,
-        "question": "موضوع مسابقه بعدی PicWar چه باشد؟",
-        "options": json.dumps(options, ensure_ascii=False),
-        "is_anonymous": "true",
-        "allows_multiple_answers": "false",
-        "open_period": 86400
-    })
-    state["topic_poll_week"] = wk
-
-
 def alert_suspicious_votes(state, submission_id):
     now = datetime.now(timezone.utc)
     recent = 0
@@ -625,15 +609,6 @@ def handle_callback(query, state):
             })
             state["vote_events"] = state["vote_events"][-5000:]
             alert_suspicious_votes(state, submission_id)
-
-
-def announce_previous_week(state):
-    today = datetime.now(timezone.utc).date()
-    current = week_key(today)
-    previous = week_key(today - timedelta(days=7))
-    if state.get("last_announced_week") == previous or current == previous:
-        return
-    announce_week(state, previous)
 
 
 def main():
