@@ -40,6 +40,14 @@ def send_photo(chat_id, file_id, caption, reply_markup=None):
     return api("sendPhoto", data)
 
 
+def answer_callback(query_id, text, alert=False):
+    api("answerCallbackQuery", {
+        "callback_query_id": query_id,
+        "text": text,
+        "show_alert": "true" if alert else "false"
+    })
+
+
 def week_key(day=None):
     day = day or datetime.now(timezone.utc).date()
     year, week, _ = day.isocalendar()
@@ -48,7 +56,8 @@ def week_key(day=None):
 
 def load_state():
     if not STATE_FILE.exists():
-        return {"submissions": {}, "votes": {}, "last_announced_week": ""}
+        return {"submissions": {}, "votes": {}, "last_announced_week": "",
+                "weekly_results": {}, "users": {}}
     try:
         state = json.loads(STATE_FILE.read_text(encoding="utf-8"))
     except Exception:
@@ -56,29 +65,193 @@ def load_state():
     state.setdefault("submissions", {})
     state.setdefault("votes", {})
     state.setdefault("last_announced_week", "")
+    state.setdefault("weekly_results", {})
+    state.setdefault("users", {})
     return state
+
+
+def save_user(state, user):
+    uid = str(user.get("id", ""))
+    if not uid:
+        return
+    profile = state["users"].setdefault(uid, {
+        "username": "", "first_name": "", "joined_at": datetime.now(timezone.utc).isoformat()
+    })
+    profile["username"] = user.get("username", profile.get("username", ""))
+    profile["first_name"] = user.get("first_name", profile.get("first_name", ""))
 
 
 def is_admin(user_id):
     return str(user_id) in ADMIN_IDS
 
 
+def user_label(user_id, state):
+    profile = state["users"].get(str(user_id), {})
+    username = profile.get("username")
+    if username:
+        return "@" + username
+    return profile.get("first_name") or ("کاربر " + str(user_id)[-4:])
+
+
+def submissions_for_user(state, user_id):
+    return [x for x in state["submissions"].values()
+            if str(x.get("user_id")) == str(user_id)]
+
+
+def vote_counts(state, wk=None):
+    wk = wk or week_key()
+    counts = {}
+    for sid in state["votes"].get(wk, {}).values():
+        counts[sid] = counts.get(sid, 0) + 1
+    return counts
+
+
+def published_this_week(state):
+    wk = week_key()
+    return [(sid, item) for sid, item in state["submissions"].items()
+            if item.get("status") == "published" and item.get("week") == wk]
+
+
 def publish_submission(state, submission_id):
     item = state["submissions"].get(submission_id)
     if not item or item.get("status") != "pending":
         return False
+    wk = week_key()
     caption = (
-        f"📸 شات شماره {submission_id}\n"
-        f"شرکت‌کننده: {item.get('username') or 'بدون نام کاربری'}\n\n"
+        f"📸 شات شماره {submission_id}\\n"
+        f"شرکت‌کننده: {item.get('username') or 'بدون نام کاربری'}\\n\\n"
         "برای رأی دادن، دکمه زیر را بزنید. هر نفر در هر هفته فقط یک رأی دارد؛ "
         "رأی قبلی با انتخاب عکس دیگر جابه‌جا می‌شود."
     )
-    keyboard = {"inline_keyboard": [[{"text": "🗳 رأی به این شات", "callback_data": f"vote:{submission_id}"}]]}
+    keyboard = {"inline_keyboard": [[
+        {"text": "🗳 رأی به این شات | 0 رأی", "callback_data": f"vote:{submission_id}"}
+    ]]}
     message = send_photo(CHANNEL, item["file_id"], caption, keyboard)
     item["status"] = "published"
     item["channel_message_id"] = message["message_id"]
-    item["week"] = week_key()
+    item["week"] = wk
     return True
+
+
+def profile_text(state, user_id):
+    entries = submissions_for_user(state, user_id)
+    approved = [x for x in entries if x.get("status") == "published"]
+    wins = sum(1 for result in state["weekly_results"].values()
+               if str(user_id) in [str(x) for x in result.get("winner_user_ids", [])])
+    total_votes = 0
+    for wk, votes in state["votes"].items():
+        total_votes += sum(1 for sid in votes.values()
+                           if sid in state["submissions"]
+                           and str(state["submissions"][sid].get("user_id")) == str(user_id))
+    return (
+        "👤 پروفایل شما\\n"
+        f"نام: {user_label(user_id, state)}\\n"
+        f"عکس‌های ارسال‌شده: {len(entries)}\\n"
+        f"عکس‌های منتشرشده: {len(approved)}\\n"
+        f"رأی‌های دریافت‌شده: {total_votes}\\n"
+        f"قهرمانی هفتگی: {wins}"
+    )
+
+
+def leaderboard_text(state):
+    stats = {}
+    for uid, profile in state["users"].items():
+        stats[uid] = {"published": 0, "votes": 0, "wins": 0, "name": user_label(uid, state)}
+    for item in state["submissions"].values():
+        if item.get("status") == "published":
+            uid = str(item.get("user_id"))
+            stats.setdefault(uid, {"published": 0, "votes": 0, "wins": 0, "name": user_label(uid, state)})
+            stats[uid]["published"] += 1
+    for wk, votes in state["votes"].items():
+        for sid in votes.values():
+            item = state["submissions"].get(sid)
+            if item:
+                uid = str(item.get("user_id"))
+                stats.setdefault(uid, {"published": 0, "votes": 0, "wins": 0, "name": user_label(uid, state)})
+                stats[uid]["votes"] += 1
+    for result in state["weekly_results"].values():
+        for uid in result.get("winner_user_ids", []):
+            uid = str(uid)
+            stats.setdefault(uid, {"published": 0, "votes": 0, "wins": 0, "name": user_label(uid, state)})
+            stats[uid]["wins"] += 1
+    ordered = sorted(stats.items(), key=lambda pair: (
+        pair[1]["wins"], pair[1]["votes"], pair[1]["published"]), reverse=True)
+    if not ordered:
+        return "🏆 هنوز رتبه‌بندی‌ای وجود ندارد."
+    lines = ["🏆 جدول رتبه‌بندی PicWar", ""]
+    for index, (_, item) in enumerate(ordered[:10], 1):
+        lines.append(f"{index}. {item['name']} — {item['wins']} قهرمانی | {item['votes']} رأی | {item['published']} شات")
+    return "\\n".join(lines)
+
+
+def contest_text(state):
+    wk = week_key()
+    entries = published_this_week(state)
+    counts = vote_counts(state, wk)
+    lines = [f"📊 آمار مسابقه {wk}", f"شات‌های منتشرشده: {len(entries)}",
+             f"کل رأی‌ها: {sum(counts.values())}", ""]
+    if entries:
+        for sid, item in sorted(entries, key=lambda pair: counts.get(pair[0], 0), reverse=True):
+            lines.append(f"شات {sid}: {counts.get(sid, 0)} رأی")
+    else:
+        lines.append("هنوز شاتی برای این هفته منتشر نشده است.")
+    return "\\n".join(lines)
+
+
+def admin_panel(chat_id):
+    keyboard = {"inline_keyboard": [
+        [{"text": "📥 عکس‌های در انتظار", "callback_data": "admin:pending"}],
+        [{"text": "📊 آمار مسابقه", "callback_data": "admin:stats"},
+         {"text": "🏆 رتبه‌بندی", "callback_data": "admin:top"}],
+        [{"text": "📢 اعلام نتیجه هفته", "callback_data": "admin:announce"}]
+    ]}
+    send(chat_id, "🛠 پنل مدیریت PicWar", keyboard)
+
+
+def show_pending(chat_id, state):
+    pending = [(sid, item) for sid, item in state["submissions"].items()
+               if item.get("status") == "pending"]
+    if not pending:
+        send(chat_id, "عکس تأییدنشده‌ای وجود ندارد.")
+        return
+    for sid, item in pending[:20]:
+        caption = (f"درخواست {sid}\\nاز: {item.get('username') or item.get('user_id')}\\n"
+                   f"{item.get('caption', '')}")[:1000]
+        keyboard = {"inline_keyboard": [[
+            {"text": "✅ تأیید و انتشار", "callback_data": f"approve:{sid}"},
+            {"text": "❌ رد", "callback_data": f"reject:{sid}"}
+        ]]}
+        send_photo(chat_id, item["file_id"], caption, keyboard)
+
+
+def announce_week(state, wk):
+    if state.get("last_announced_week") == wk:
+        return "نتیجه این هفته قبلاً اعلام شده است."
+    candidates = [(sid, item) for sid, item in state["submissions"].items()
+                  if item.get("status") == "published" and item.get("week") == wk]
+    if not candidates:
+        state["last_announced_week"] = wk
+        state["weekly_results"][wk] = {"winner_user_ids": [], "winner_submission_ids": [], "votes": 0}
+        return "برای این هفته شات منتشرشده‌ای وجود ندارد؛ پیامی در کانال ارسال نشد."
+    counts = vote_counts(state, wk)
+    highest = max((counts.get(sid, 0) for sid, _ in candidates), default=0)
+    winners = [(sid, item) for sid, item in candidates if counts.get(sid, 0) == highest]
+    winner_ids = list(dict.fromkeys(str(item.get("user_id")) for _, item in winners))
+    state["weekly_results"][wk] = {
+        "winner_user_ids": winner_ids,
+        "winner_submission_ids": [sid for sid, _ in winners],
+        "votes": highest
+    }
+    state["last_announced_week"] = wk
+    if highest == 0:
+        send(CHANNEL, f"🏁 مسابقه هفته {wk} تمام شد؛ رأیی ثبت نشد.")
+    elif len(winners) == 1:
+        sid, winner = winners[0]
+        send_photo(CHANNEL, winner["file_id"],
+                   f"🏆 شات برتر هفته {wk}\\nشماره شات: {sid}\\nتعداد رأی: {highest}\\n\\nتبریک به برنده!")
+    else:
+        send(CHANNEL, f"🏆 مسابقه هفته {wk} با تساوی به پایان رسید. تعداد رأی برترین شات‌ها: {highest}")
+    return f"نتیجه هفته {wk} اعلام شد."
 
 
 def handle_message(message, state):
@@ -86,49 +259,54 @@ def handle_message(message, state):
     user = message.get("from", {})
     user_id = user.get("id")
     text = (message.get("text") or "").strip()
-
     if not chat_id or not user_id:
         return
+    save_user(state, user)
 
     if text in ("/start", "/help"):
         send(chat_id,
-             "به PicWar خوش آمدی! 📸\n"
-             "عکست را همین‌جا ارسال کن تا برای مسابقه بررسی شود.\n"
-             "عکس‌های تأییدشده در کانال @games_shots منتشر می‌شوند و اعضا رأی می‌دهند.\n"
-             "هر هفته یک شات برتر انتخاب می‌شود.\n\n"
-             "برای دیدن شناسه عددی تلگرامت: /id")
+             "به PicWar خوش آمدی! 📸\\n"
+             "عکست را همین‌جا ارسال کن تا برای مسابقه بررسی شود.\\n"
+             "عکس‌های تأییدشده در کانال @games_shots منتشر می‌شوند و اعضا رأی می‌دهند.\\n\\n"
+             "دستورها:\\n/me پروفایل و آمار من\\n/top جدول رتبه‌بندی\\n/stats آمار مسابقه جاری\\n/id شناسه تلگرام")
         return
-
     if text == "/id":
         send(chat_id, f"شناسه تلگرام شما: {user_id}")
         return
-
-    if text == "/pending":
-        if not is_admin(user_id):
-            send(chat_id, "این دستور فقط برای مدیر مسابقه است.")
-            return
-        pending = [(sid, item) for sid, item in state["submissions"].items()
-                   if item.get("status") == "pending"]
-        if not pending:
-            send(chat_id, "عکس تأییدنشده‌ای وجود ندارد.")
-            return
-        for sid, item in pending[:20]:
-            caption = f"درخواست {sid}\nاز: {item.get('username') or item.get('user_id')}\n{item.get('caption', '')}"
-            keyboard = {"inline_keyboard": [[
-                {"text": "تأیید و انتشار", "callback_data": f"approve:{sid}"},
-                {"text": "رد", "callback_data": f"reject:{sid}"}
-            ]]}
-            send_photo(chat_id, item["file_id"], caption[:1000], keyboard)
+    if text == "/me":
+        send(chat_id, profile_text(state, user_id))
         return
-
+    if text == "/top":
+        send(chat_id, leaderboard_text(state))
+        return
+    if text == "/stats":
+        send(chat_id, contest_text(state))
+        return
+    if text == "/admin":
+        if is_admin(user_id):
+            admin_panel(chat_id)
+        else:
+            send(chat_id, "این دستور فقط برای مدیر مسابقه است.")
+        return
+    if text == "/pending":
+        if is_admin(user_id):
+            show_pending(chat_id, state)
+        else:
+            send(chat_id, "این دستور فقط برای مدیر مسابقه است.")
+        return
+    if text == "/announce":
+        if is_admin(user_id):
+            send(chat_id, announce_week(state, week_key()))
+        else:
+            send(chat_id, "این دستور فقط برای مدیر مسابقه است.")
+        return
     if text.startswith("/"):
-        send(chat_id, "برای شرکت در مسابقه، عکس را به‌صورت تصویر ارسال کن. /help")
+        send(chat_id, "دستور شناخته نشد. /help")
         return
 
     photos = message.get("photo") or []
     if photos:
         current_week = week_key()
-        # One submission per person per week keeps the contest fair and manageable.
         already = any(
             str(item.get("user_id")) == str(user_id)
             and item.get("week_submitted") == current_week
@@ -140,17 +318,14 @@ def handle_message(message, state):
             return
         submission_id = str(max([int(x) for x in state["submissions"].keys()] + [0]) + 1)
         state["submissions"][submission_id] = {
-            "file_id": photos[-1]["file_id"],
-            "user_id": user_id,
+            "file_id": photos[-1]["file_id"], "user_id": user_id,
             "username": ("@" + user.get("username")) if user.get("username") else "",
-            "caption": message.get("caption", ""),
-            "status": "pending",
+            "caption": message.get("caption", ""), "status": "pending",
             "week_submitted": current_week,
             "created_at": datetime.now(timezone.utc).isoformat()
         }
-        send(chat_id, "عکست دریافت شد و در انتظار تأیید مدیر مسابقه است. پس از تأیید در کانال منتشر می‌شود.")
+        send(chat_id, "عکست دریافت شد و در انتظار تأیید مدیر مسابقه است.")
         return
-
     send(chat_id, "برای شرکت در PicWar یک عکس ارسال کن. /help")
 
 
@@ -161,24 +336,41 @@ def handle_callback(query, state):
     query_id = query.get("id")
     message = query.get("message", {})
     chat_id = message.get("chat", {}).get("id")
+    save_user(state, user)
+
+    if data.startswith("admin:"):
+        if not is_admin(user_id):
+            answer_callback(query_id, "فقط مدیر مسابقه دسترسی دارد.", True)
+            return
+        action = data.split(":", 1)[1]
+        answer_callback(query_id, "انجام شد.")
+        if action == "pending":
+            show_pending(chat_id, state)
+        elif action == "stats":
+            send(chat_id, contest_text(state))
+        elif action == "top":
+            send(chat_id, leaderboard_text(state))
+        elif action == "announce":
+            send(chat_id, announce_week(state, week_key()))
+        return
 
     if data.startswith("approve:") or data.startswith("reject:"):
         if not is_admin(user_id):
-            api("answerCallbackQuery", {"callback_query_id": query_id, "text": "فقط مدیر مسابقه می‌تواند این کار را انجام دهد.", "show_alert": "true"})
+            answer_callback(query_id, "فقط مدیر مسابقه می‌تواند این کار را انجام دهد.", True)
             return
         action, submission_id = data.split(":", 1)
         item = state["submissions"].get(submission_id)
         if not item or item.get("status") != "pending":
-            api("answerCallbackQuery", {"callback_query_id": query_id, "text": "این درخواست قبلاً بررسی شده است."})
+            answer_callback(query_id, "این درخواست قبلاً بررسی شده است.")
             return
         if action == "approve":
             publish_submission(state, submission_id)
-            api("answerCallbackQuery", {"callback_query_id": query_id, "text": "عکس در کانال منتشر شد."})
+            answer_callback(query_id, "عکس در کانال منتشر شد.")
             if chat_id:
                 send(chat_id, f"درخواست {submission_id} تأیید و منتشر شد.")
         else:
             item["status"] = "rejected"
-            api("answerCallbackQuery", {"callback_query_id": query_id, "text": "عکس رد شد."})
+            answer_callback(query_id, "عکس رد شد.")
             if chat_id:
                 send(chat_id, f"درخواست {submission_id} رد شد.")
         return
@@ -187,21 +379,37 @@ def handle_callback(query, state):
         submission_id = data.split(":", 1)[1]
         item = state["submissions"].get(submission_id)
         if not item or item.get("status") != "published":
-            api("answerCallbackQuery", {"callback_query_id": query_id, "text": "این شات در دسترس نیست.", "show_alert": "true"})
+            answer_callback(query_id, "این شات در دسترس نیست.", True)
             return
         wk = item.get("week") or week_key()
         if wk != week_key():
-            api("answerCallbackQuery", {"callback_query_id": query_id, "text": "مهلت رأی‌گیری این شات تمام شده است.", "show_alert": "true"})
+            answer_callback(query_id, "مهلت رأی‌گیری این شات تمام شده است.", True)
+            return
+        if str(item.get("user_id")) == str(user_id):
+            answer_callback(query_id, "نمی‌توانی به عکس خودت رأی بدهی.", True)
             return
         votes = state["votes"].setdefault(wk, {})
         previous = votes.get(str(user_id))
         votes[str(user_id)] = submission_id
-        message_text = "رأی شما ثبت شد."
+        counts = vote_counts(state, wk)
+        keyboard = {"inline_keyboard": [[
+            {"text": f"🗳 رأی به این شات | {counts.get(submission_id, 0)} رأی",
+             "callback_data": f"vote:{submission_id}"}
+        ]]}
+        try:
+            api("editMessageReplyMarkup", {
+                "chat_id": message.get("chat", {}).get("id"),
+                "message_id": message.get("message_id"),
+                "reply_markup": json.dumps(keyboard, ensure_ascii=False)
+            })
+        except Exception:
+            pass
         if previous == submission_id:
-            message_text = "رأی شما برای همین شات ثبت شده است."
+            answer_callback(query_id, "رأی شما برای همین شات ثبت شده است.")
         elif previous:
-            message_text = "رأی شما به شات جدید منتقل شد."
-        api("answerCallbackQuery", {"callback_query_id": query_id, "text": message_text})
+            answer_callback(query_id, "رأی شما به شات جدید منتقل شد.")
+        else:
+            answer_callback(query_id, "رأی شما ثبت شد.")
 
 
 def announce_previous_week(state):
@@ -210,29 +418,7 @@ def announce_previous_week(state):
     previous = week_key(today - timedelta(days=7))
     if state.get("last_announced_week") == previous or current == previous:
         return
-    candidates = [
-        (sid, item) for sid, item in state["submissions"].items()
-        if item.get("status") == "published" and item.get("week") == previous
-    ]
-    if candidates:
-        counts = {}
-        for voter, sid in state["votes"].get(previous, {}).items():
-            counts[sid] = counts.get(sid, 0) + 1
-        highest = max((counts.get(sid, 0) for sid, _ in candidates), default=0)
-        winners = [(sid, item) for sid, item in candidates if counts.get(sid, 0) == highest]
-        if highest == 0:
-            send(CHANNEL, f"🏁 مسابقه هفته {previous} تمام شد؛ رأیی ثبت نشد.")
-        elif len(winners) == 1:
-            sid, winner = winners[0]
-            send_photo(CHANNEL, winner["file_id"],
-                       f"🏆 شات برتر هفته {previous}\n"
-                       f"شماره شات: {sid}\n"
-                       f"تعداد رأی: {highest}\n\nتبریک به برنده!")
-        else:
-            send(CHANNEL, f"🏆 مسابقه هفته {previous} با تساوی به پایان رسید. تعداد رأی برترین شات‌ها: {highest}")
-    else:
-        send(CHANNEL, f"🏁 مسابقه هفته {previous} برگزار نشد؛ عکسی برای داوری ثبت نشده بود.")
-    state["last_announced_week"] = previous
+    announce_week(state, previous)
 
 
 def main():
@@ -240,8 +426,7 @@ def main():
     state = load_state()
     announce_previous_week(state)
     updates = api("getUpdates", {
-        "offset": offset,
-        "timeout": 0,
+        "offset": offset, "timeout": 0,
         "allowed_updates": json.dumps(["message", "callback_query"])
     })
     next_offset = offset
@@ -251,8 +436,8 @@ def main():
             handle_message(update["message"], state)
         elif "callback_query" in update:
             handle_callback(update["callback_query"], state)
-    OFFSET_FILE.write_text(str(next_offset) + "\n")
-    STATE_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    OFFSET_FILE.write_text(str(next_offset) + "\\n")
+    STATE_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\\n", encoding="utf-8")
 
 
 if __name__ == "__main__":
